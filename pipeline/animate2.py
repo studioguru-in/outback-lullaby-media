@@ -61,7 +61,15 @@ class Anim:
             fh = fy1 - fy0
             self.turb = tile_noise(fh * 2, fx1 - fx0, max(8, (fx1 - fx0) / 4), rng, 3)  # scrolls upward
             self.smoke = tile_noise(int(fh * 3), int(self.fw * 1.6), self.fw / 2.5, rng, 3)
-            n = 90
+            self.ftot = int((fy1 - fy0) * self.cfg.get("flame_h", 1.3)); self.fbase = fy1 - int((fy1 - fy0) * 0.18)
+            self.fHn = self.ftot * 2
+            self.fn1 = tile_noise(self.fHn, fx1 - fx0, max(6, (fx1 - fx0) / 5), rng, 3)
+            self.fn2 = tile_noise(self.fHn, fx1 - fx0, max(4, (fx1 - fx0) / 9), rng, 2)
+            yy, xx = np.mgrid[0:self.ftot, 0:fx1 - fx0].astype(np.float32)
+            self.fv = 1 - yy / self.ftot  # 0 bottom .. 1 top (flipped below)
+            self.fv = self.fv[::-1] if False else (self.ftot - 1 - yy) / self.ftot
+            self.fu = (xx - (fx1 - fx0) / 2) / ((fx1 - fx0) / 2)
+            n = 90 if self.cfg.get("embers", True) else 0
             self.e_ph = rng.random(n); self.e_k = rng.integers(2, 6, n)
             self.e_x = rng.normal(0, self.fw * 0.12, n); self.e_dr = rng.normal(0, self.fw * 0.5, n)
             self.e_h = rng.uniform(1.5, 5.0, n) * self.fw; self.e_r = rng.uniform(0.6, 1.8, n)
@@ -117,16 +125,34 @@ class Anim:
             f = self.flick(t)
             img += self.flame[..., None] * img * (f - 1) * 2.8
             img *= 1 + self.glow * (f - 1) * 0.7
-            # smoke wisps rising
-            fx0, fy0, fx1, fy1 = self.fb; sm = self.smoke; shh, sww = sm.shape
-            off = int((t / LOOP) * shh * 3) % shh
-            s = np.roll(sm, -off, axis=0)
-            sy1 = fy0 + int((fy1 - fy0) * 0.3); sy0 = max(0, sy1 - shh); sx0 = int(self.fcx - sww / 2)
-            s = s[shh - (sy1 - sy0):]
-            fade = np.linspace(0, 1, s.shape[0])[:, None] ** 1.2 * np.hanning(sww)[None, :]
-            alpha = np.clip((s - 0.45) * 1.6, 0, 1) * fade * 0.18
-            reg = img[sy0:sy1, sx0:sx0 + sww]
-            img[sy0:sy1, sx0:sx0 + sww] = reg * (1 - alpha[..., None]) + alpha[..., None] * np.array([0.55, 0.55, 0.62], np.float32)
+            fx0, fy0, fx1, fy1 = self.fb; ft = self.ftot; Hn = self.fHn
+            o1 = int((t / LOOP) * Hn * 30) % Hn; o2 = int((t / LOOP) * Hn * 45) % Hn
+            n1 = np.roll(self.fn1, o1, axis=0)[:ft]; n2 = np.roll(self.fn2, o2, axis=0)[:ft]
+            v = self.fv; sway = 0.18 * v * (np.sin(TAU * 17 * t / LOOP + v * 4) + 0.5 * np.sin(TAU * 29 * t / LOOP + v * 9))
+            u = (self.fu - sway) / (0.95 - 0.6 * v)
+            shape = np.exp(-u ** 2 * 2.2) * np.clip(1 - v, 0, 1) ** 0.7
+            I = np.clip(shape * 1.9 - n1 * 0.85 - n2 * 0.35 + 0.05, 0, 1) * self.cfg.get("flame_gain", 1.0)
+            ramp = np.array([0, .25, .5, .75, 1.0])
+            cr = np.interp(I, ramp, [0, .75, 1.0, 1.0, 1.0]); cg = np.interp(I, ramp, [0, .12, .42, .75, .95]); cb = np.interp(I, ramp, [0, 0, .06, .25, .7])
+            col = np.stack([cr, cg, cb], -1).astype(np.float32)
+            a = (np.clip(I * 2.0, 0, 1) * np.clip(v / 0.18, 0, 1) ** 1.5 * np.clip((1 - np.abs(self.fu)) / 0.2, 0, 1))[..., None] * 0.85
+            y0f = self.fbase - ft; ys = max(0, y0f)
+            reg = img[ys:self.fbase, fx0:fx1]; c = col[ys - y0f:]; aa = a[ys - y0f:]
+            img[ys:self.fbase, fx0:fx1] = reg * (1 - aa) + c * aa
+            gl = np.zeros_like(img); gl[ys:self.fbase, fx0:fx1] = c * aa
+            pad = int(self.fw * 1.2); gy0, gy1, gx0, gx1 = max(0, ys - pad), min(self.BH, self.fbase + pad), max(0, fx0 - pad), min(self.BW, fx1 + pad)
+            img[gy0:gy1, gx0:gx1] += cv2.GaussianBlur(gl[gy0:gy1, gx0:gx1], (0, 0), max(3, self.fw / 10)) * 0.6
+            if self.cfg.get('smoke', True):
+                # smoke wisps rising
+                fx0, fy0, fx1, fy1 = self.fb; sm = self.smoke; shh, sww = sm.shape
+                off = int((t / LOOP) * shh * 3) % shh
+                s = np.roll(sm, -off, axis=0)
+                sy1 = fy0 + int((fy1 - fy0) * 0.3); sy0 = max(0, sy1 - shh); sx0 = int(self.fcx - sww / 2)
+                s = s[shh - (sy1 - sy0):]
+                fade = np.linspace(0, 1, s.shape[0])[:, None] ** 1.2 * np.hanning(sww)[None, :]
+                alpha = np.clip((s - 0.45) * 1.6, 0, 1) * fade * 0.18
+                reg = img[sy0:sy1, sx0:sx0 + sww]
+                img[sy0:sy1, sx0:sx0 + sww] = reg * (1 - alpha[..., None]) + alpha[..., None] * np.array([0.55, 0.55, 0.62], np.float32)
             # embers with glow
             p = (self.e_k * t / LOOP + self.e_ph) % 1.0
             ex = self.fcx + self.e_x + self.e_dr * p + 0.12 * self.fw * np.sin(TAU * p * 2 + self.e_ph * 9)
