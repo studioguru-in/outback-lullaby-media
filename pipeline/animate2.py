@@ -83,6 +83,15 @@ class Anim:
             k = np.clip((self.Y - yt) / (self.BH - yt), 0, 1) ** 1.5
             wave = np.sin(TAU * 3 * t / LOOP - self.X / 300) * 0.7 + np.sin(TAU * 7 * t / LOOP - self.X / 110) * 0.3
             mapx -= amp * k * wave
+        for lx0, ly0, lx1, ly1, lamp in self.cfg.get("leaf_sway", []):
+            if not hasattr(self, '_lm'): self._lm = {}
+            key = (lx0, ly0, lx1, ly1)
+            if key not in self._lm:
+                m = np.zeros((self.BH, self.BW), np.float32); m[int(ly0*sc):int(ly1*sc), int(lx0*sc):int(lx1*sc)] = 1
+                self._lm[key] = cv2.GaussianBlur(m, (0, 0), 30)
+            m = self._lm[key]
+            mapx += lamp * m * (np.sin(TAU * 4 * t / LOOP + self.Y / 90) * 0.7 + np.sin(TAU * 9 * t / LOOP + self.X / 60) * 0.3)
+            mapy += 0.5 * lamp * m * np.sin(TAU * 5 * t / LOOP + self.X / 120)
         if self.water:
             wy = self.water * sc; x0, x1 = [v * sc for v in self.cfg.get("water_x", [0, W])]
             d = np.clip((self.Y - wy) / (self.BH - wy), 0, 1) * (self.Y > wy) * (self.X >= x0) * (self.X < x1)
@@ -149,9 +158,9 @@ if __name__ == "__main__":
         a = Anim(sys.argv[2], json.load(open(sys.argv[3])))
         cv2.imwrite(sys.argv[5], a.frame(int(float(sys.argv[4]) * FPS))[..., ::-1]); sys.exit()
     a = Anim(sys.argv[1], json.load(open(sys.argv[2])))
-    secs = float(sys.argv[4]) if len(sys.argv) > 4 else LOOP
+    s0, s1 = (float(sys.argv[4]), float(sys.argv[5])) if len(sys.argv) > 5 else (0.0, LOOP)
     p = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
                           "-i", "-", "-c:v", "libx264", "-crf", "16", "-preset", "veryfast", "-pix_fmt", "yuv420p", sys.argv[3]], stdin=subprocess.PIPE)
-    for i in range(int(FPS * secs)):
+    for i in range(int(FPS * s0), int(FPS * s1)):
         p.stdin.write(a.frame(i).tobytes())
     p.stdin.close(); sys.exit(p.wait())
