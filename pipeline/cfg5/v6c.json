@@ -1,0 +1,1 @@
+{"sky_bottom": 0, "fg_top": 1080, "sky_exclude": [[0, 0, 1920, 1080]], "fire": [1460, 380, 1720, 620], "embers": false, "smoke": false, "flame_h": 0.9, "twinkle": [[880, 0, 1440, 700]], "lamps": [[1280, 580, 90], [200, 80, 70]], "surf": [[400, 600, 1300, 900, 2, 12]], "shooting": []}
